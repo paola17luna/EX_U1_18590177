@@ -1,0 +1,79 @@
+name: Versionado automatico y Jenkins
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: versionado-blogtec
+  cancel-in-progress: false
+
+jobs:
+  versionar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generar nueva version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git fetch origin --tags
+
+          LAST_TAG=$(git tag --list 'v*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -n 1 || true)
+
+          LAST_TAG=${LAST_TAG:-v0.0.0}
+
+          VERSION=${LAST_TAG#v}
+
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+
+          PATCH=$((PATCH + 1))
+
+          NEW_TAG="v${MAJOR}.${MINOR}.${PATCH}"
+
+          echo "Version anterior: $LAST_TAG"
+          echo "Nueva version: $NEW_TAG"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git tag "$NEW_TAG"
+          git push origin "refs/tags/$NEW_TAG"
+
+          echo "tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Enviar webhook a Jenkins
+        env:
+          WEBHOOK_URL: ${{ secrets.JENKINS_WEBHOOK_URL }}
+          WEBHOOK_TOKEN: ${{ secrets.JENKINS_WEBHOOK_TOKEN }}
+          VERSION: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          echo "Enviando version $VERSION a Jenkins"
+
+          RESPONSE=$(curl --fail-with-body --silent --show-error \
+            --max-time 60 \
+            -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "token: $WEBHOOK_TOKEN" \
+            -d "{\"version\":\"$VERSION\"}")
+
+          echo "$RESPONSE"
+
+          echo "$RESPONSE" | jq -e \
+            'any(.jobs[]?; .triggered == true)' > /dev/null
