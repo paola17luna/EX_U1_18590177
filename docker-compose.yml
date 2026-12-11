@@ -1,28 +1,44 @@
+version: "3.8"
+
 services:
 
-  db:
-    image: postgres:16
-    container_name: blogtec-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: blogtec
-      POSTGRES_USER: blogtec_user
-      POSTGRES_PASSWORD: blogtec_pass
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-
   blogtec:
-    image: blogtec:1.0.0
-    container_name: blogtec-app
-    restart: unless-stopped
-    depends_on:
-      - db
-    environment:
-      DATABASE_URL: postgresql://blogtec_user:blogtec_pass@db:5432/blogtec
-    ports:
-      - "8000:8000"
+    image: paoluna/blogtec:${TAG:-latest}
 
-volumes:
-  postgres_data:
+    ports:
+      - "8002:8000"
+
+    networks:
+      - paola_red_swarm
+
+    secrets:
+      - paola_swarm_db_password
+
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        export DATABASE_URL="postgresql://blogtec_user:$$(cat /run/secrets/paola_swarm_db_password)@paola_postgres:5432/blogtec"
+        exec gunicorn --bind 0.0.0.0:8000 app:app
+
+    deploy:
+      replicas: 1
+
+      placement:
+        constraints:
+          - node.role == manager
+
+      restart_policy:
+        condition: on-failure
+
+      update_config:
+        parallelism: 1
+        order: stop-first
+
+networks:
+  paola_red_swarm:
+    external: true
+
+secrets:
+  paola_swarm_db_password:
+    external: true
